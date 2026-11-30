@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from bkp_cli import cli, colors, file_io, gui, plan, settings
+from bkp_cli import cli, colors, copy_backend, file_io, gui, plan, settings
 
 SETTINGS_PATH = "settings.json"
 
@@ -25,6 +25,7 @@ def print_banner(app_settings: settings.Settings) -> None:
     print(f"  {colors.highlight('prepare')}       - compare source and target, build a plan")
     print(f"  {colors.highlight('list')}          - show operations in the current plan")
     print(f"  {colors.highlight('commit')}        - execute the most recently prepared plan")
+    print(f"  {colors.highlight('copy')}          - mirror source into target directly")
     print(f"  {colors.highlight('quit')}          - exit")
     print("-" * 57)
     _print_source_and_target(app_settings)
@@ -64,21 +65,26 @@ def _is_source_target_overlapping(source: str, target: str) -> bool:
     return source_resolved in target_resolved.parents or target_resolved in source_resolved.parents
 
 
-def handle_prepare(app_settings: settings.Settings):
+def _validate_source_target(app_settings: settings.Settings) -> str | None:
     if not app_settings.source or not app_settings.target:
-        print(f"{colors.negative('error')}: source and target must both be set - use 'config set'")
-        return None
+        return "source and target must both be set - use 'config set'"
 
     if not settings.is_target_valid(app_settings):
-        print(f"{colors.negative('error')}: target is invalid (not under any whitelisted path) - use 'config set'")
-        return None
+        return "target is invalid (not under any whitelisted path) - use 'config set'"
 
     if not Path(app_settings.source).is_dir():
-        print(f"{colors.negative('error')}: source does not exist or is not a directory: {app_settings.source}")
-        return None
+        return f"source does not exist or is not a directory: {app_settings.source}"
 
     if _is_source_target_overlapping(app_settings.source, app_settings.target):
-        print(f"{colors.negative('error')}: source and target must not be the same path or nested within each other")
+        return "source and target must not be the same path or nested within each other"
+
+    return None
+
+
+def handle_prepare(app_settings: settings.Settings):
+    error = _validate_source_target(app_settings)
+    if error is not None:
+        print(f"{colors.negative('error')}: {error}")
         return None
 
     source_manifest = file_io.build_manifest(app_settings.source)
@@ -142,7 +148,44 @@ def handle_commit(app_settings: settings.Settings, current_plan):
 
         completed += 1
 
+    file_io.write_backup_marker(app_settings.target)
     print(f"commit complete: {colors.positive(f'{completed} operation(s) executed successfully')}")
+    return None
+
+
+def handle_copy(app_settings: settings.Settings, current_plan):
+    error = _validate_source_target(app_settings)
+    if error is not None:
+        print(f"{colors.negative('error')}: {error}")
+        return current_plan
+
+    _print_source_and_target(app_settings)
+    prompt = colors.highlight("mirror all files from source to target? [y/N] ")
+    confirmation = input(prompt).strip().lower()
+    if confirmation != "y":
+        print("copy cancelled")
+        return current_plan
+
+    backend = copy_backend.get_backend()
+    try:
+        result = backend.mirror(app_settings.source, app_settings.target)
+    except NotImplementedError as exc:
+        print(f"{colors.negative('error')}: {exc}")
+        return current_plan
+
+    if result.summary:
+        print(result.summary)
+    if result.error_output:
+        print(f"{colors.negative('error')}: {result.error_output}")
+    if result.warning:
+        print(f"{colors.negative('warning')}: {result.warning}")
+
+    if result.success:
+        file_io.write_backup_marker(app_settings.target)
+        print(colors.positive("copy complete"))
+    else:
+        print(f"{colors.negative('error')}: copy failed (return code {result.return_code})")
+
     return None
 
 
@@ -171,6 +214,8 @@ def main() -> None:
             handle_list(current_plan)
         elif command.name == "commit":
             current_plan = handle_commit(app_settings, current_plan)
+        elif command.name == "copy":
+            current_plan = handle_copy(app_settings, current_plan)
         elif command.name == "quit":
             break
         else:

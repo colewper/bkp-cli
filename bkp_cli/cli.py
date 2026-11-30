@@ -9,6 +9,7 @@ _COMMAND_NAMES = {
     "prepare": "prepare",
     "commit": "commit",
     "list": "list",
+    "copy": "copy",
     "quit": "quit",
 }
 

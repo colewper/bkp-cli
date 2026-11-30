@@ -4,7 +4,7 @@
 
 `bkp-cli` is a Python CLI tool that mirrors the contents of a **source** directory into a **target** directory, recursively. It is strictly one-directional: source is read-only (never written to or deleted from), and all mutations happen on target.
 
-The tool runs as an interactive loop (`py bkp-cli.py`) exposing five commands: `config list`, `config set`, `prepare`, `commit`, `quit`.
+The tool runs as an interactive loop (`py bkp-cli.py`) exposing commands: `config list`, `config set`, `config clear`, `prepare`, `list`, `commit`, `copy`, `quit`.
 
 ## 2. Goals / Non-Goals
 
@@ -20,6 +20,7 @@ The tool runs as an interactive loop (`py bkp-cli.py`) exposing five commands: `
 - Resuming a partially-executed `commit`.
 - True rename/move detection for folders (treated as delete + re-copy — see §12).
 - Symlink support.
+- A working Linux mirror backend for `copy` (see §6.8 / §3.2): the `CopyBackend` interface exists, but only the Windows (`robocopy`) implementation is functional; the non-Windows implementation is a stub that raises `NotImplementedError`.
 
 ## 3. Architecture
 
@@ -37,9 +38,12 @@ flowchart LR
     Main -->|execute each op| IO
     Main -->|open| GUI[Tkinter Settings GUI]
     GUI -->|write| Settings
+    Main -->|mirror source/target| CopyBackend[Copy Backend Module]
 ```
 
 `bkp-cli.py` is the orchestrator: it owns the loop (`input(">> ")`), holds in-memory state (`settings`, `last_plan`), and wires the other modules together. The modules themselves do not call each other directly except where noted.
+
+The `copy` command (§6.8) is a separate path through the orchestrator: it calls the Copy Backend Module directly and never touches the Manifest/Plan modules — scanning, diffing, and copying are all delegated to an external platform tool in one step.
 
 ### 3.1 Modules
 
@@ -52,6 +56,7 @@ Aside from the `bkp-cli.py` entry point, every module lives under the `bkp_cli/`
 | File IO Module | `bkp_cli/file_io.py` | Scan a directory into a `Manifest`; execute a single `Operation` against the filesystem | Yes (all filesystem reads/writes live here) |
 | Settings Module | `bkp_cli/settings.py` | Load/save `settings.json`, validate it (including whitelist check) | Yes (file read/write) |
 | GUI | `bkp_cli/gui.py` | Tkinter window for editing settings | Yes (invokes OS folder picker, calls Settings Module on Save) |
+| Copy Backend Module | `bkp_cli/copy_backend.py` | Mirror source into target by delegating to an external, platform-specific tool (`robocopy` on Windows) | Yes (spawns a subprocess) |
 | Entry point | `bkp-cli.py` | Main loop, dispatch, orchestration, console output | Yes (print/input, calls other modules) |
 
 This split means `cli.py` and `plan.py` have no filesystem dependency at all and can be fully unit tested with in-memory strings/dicts. `file_io.py` is kept intentionally thin (mostly direct `pathlib`/`shutil`/`os` calls) and is not a priority for unit testing per your request.
@@ -107,6 +112,29 @@ Plan = list[Operation]
 
 `generate_plan(source_manifest: Manifest, target_manifest: Manifest, comparator: FileComparator) -> Plan`
 
+### 4.5 `CopyResult` (Copy Backend Module output)
+
+```python
+@dataclass
+class CopyResult:
+    success: bool                # True if the external tool's exit code indicates no failure
+    return_code: int             # raw process exit code (-1 if the tool could not be launched)
+    summary: str                 # the tool's final summary output only, suitable for printing as-is
+    error_output: str = ""       # the tool's stderr output, if any (e.g. permission errors)
+    warning: str | None = None   # a fixed advisory message, if applicable (e.g. unresolved type mismatches)
+
+class CopyBackend(Protocol):
+    def mirror(self, source: str, target: str) -> CopyResult: ...
+```
+
+`get_backend() -> CopyBackend` dispatches on platform: a `RobocopyBackend` on Windows, and a stub backend elsewhere whose `mirror()` raises `NotImplementedError` (no Linux implementation yet — see §2 Non-Goals).
+
+`summary`, `error_output`, and `warning` are kept as separate fields (rather than one combined string) so the orchestrator can print/color each appropriately (e.g. `error_output`/`warning` in a distinct color from the plain `summary`) instead of parsing a combined blob back apart.
+
+Robocopy exit code bit `4` indicates at least one path had a file/directory type mismatch between source and target (e.g. a file in source where target has a same-named directory, or vice versa); robocopy leaves such paths untouched rather than resolving them. Codes 0-7 (including those with bit `4` set, e.g. 4, 5, 6, 7) are still reported as `success=True`, but when bit `4` is set, `RobocopyBackend.mirror()` sets `warning` to a fixed message so the user is told to resolve the conflicting path(s) manually before the next `copy` run.
+
+Robocopy always logs a `*EXTRA File`/`*EXTRA Dir` line for every path purged under `/MIR`, even with `/NFL /NDL /NJH /NP` set — there is no flag that suppresses just that line (the only directly related flag, `/XX`, disables purging extra files entirely, which would defeat `/MIR`'s mirroring behavior). Since robocopy's final summary table is always preceded by a line of dashes, `RobocopyBackend.mirror()` locates that separator in stdout and keeps only it and everything after it as `summary`, discarding any `*EXTRA File`/`*EXTRA Dir` (or other) lines that precede it. If the expected separator isn't found (e.g. a future robocopy version changes its output format), the full stdout is used as a fallback rather than silently dropping it.
+
 ### 4.4 `Settings`
 
 ```python
@@ -146,6 +174,7 @@ bkp-cli - available commands:
   config set    - open settings GUI
   prepare       - compare source and target, build a plan
   commit        - execute the most recently prepared plan
+  copy          - mirror source into target directly (robocopy)
   quit          - exit
 ---------------------------------------------------------
 source: <value or "(not set)">
@@ -185,6 +214,18 @@ Exits the loop/process. No confirmation needed (nothing destructive about quitti
 ### 6.7 Unknown input
 
 Print `unknown command: <input>` and re-prompt.
+
+### 6.8 `copy`
+
+An alternative to the `prepare`/`commit` pair that mirrors source into target in one step by delegating the scan, diff, and copy entirely to an external platform tool (`robocopy` on Windows), instead of using the Manifest/Plan modules.
+
+1. Run the same source/target validation as `prepare` step 1 (§6.4) — empty/missing source or target, invalid/non-whitelisted target, source not a directory, or source/target overlap (§12.4). If invalid, print the error (same messages as `prepare`) and do nothing else — no confirmation prompt is shown.
+2. Otherwise, print the current `source` and `target` and ask for confirmation. On anything other than `y`, print `copy cancelled` and leave any currently stored plan untouched.
+3. On confirmation, obtain a backend via `copy_backend.get_backend()` (§4.5) and call `backend.mirror(source, target)`. The backend runs the mirror in full-mirror mode (e.g. `robocopy`'s `/MIR` flag on Windows), meaning files/folders present in target but not in source are deleted, matching the project's overall mirror goal (§2).
+4. Only the external tool's final summary table is printed to the console — per-file/per-directory output is suppressed at the source (e.g. via robocopy's `/NFL /NDL /NJH /NP` flags), not filtered after the fact.
+5. Report success or failure based on the tool's exit code (for `robocopy`, codes 0-7 indicate success, 8+ indicates failure).
+6. Whether the copy succeeds or fails, any currently stored plan is cleared afterward, since target's state has changed outside of the Plan Module and a stale plan could no longer be trusted — the user must run `prepare` again for a fresh plan. (The plan is **not** cleared if the user cancels at step 2, since nothing happened.)
+7. If no backend is available for the current platform (`copy_backend.get_backend()` returns a backend whose `mirror()` raises `NotImplementedError`), report the error and leave any stored plan untouched, since nothing was attempted.
 
 ## 7. `config set` GUI (Tkinter)
 
@@ -332,9 +373,11 @@ bkp-cli/
     file_io.py           # build_manifest(), execute_operation()
     settings.py          # Settings dataclass, load_settings(), save_settings(), is_target_valid()
     gui.py               # Tkinter config-set window
+    copy_backend.py      # CopyBackend protocol, CopyResult, RobocopyBackend, get_backend()
   tests/
     test_cli.py
     test_plan.py
+    test_copy_backend.py
 ```
 
 ## 14. Testing Strategy
@@ -344,6 +387,7 @@ Per your preference to avoid external dependencies, tests use Python's built-in 
 - **CLI Module**: `unittest.TestCase` cases feeding strings (`"config list"`, `" PREPARE "`, `"nonsense"`, etc.) into `parse_command`, asserting the resulting `Command`.
 - **Plan Module**: `unittest.TestCase` cases constructing small in-memory `Manifest` dicts by hand (no filesystem involved) covering: identical trees (empty plan), added/removed files, added/removed folders (incl. empty folders), changed files (mtime/size diffs), file↔folder type swaps, and a fake/stub `FileComparator` to isolate plan logic from comparison logic.
 - **File IO Module**: not a priority per your request; a few smoke tests using `tempfile.TemporaryDirectory` are optional but not required.
+- **Copy Backend Module**: `unittest.TestCase` cases against `RobocopyBackend` using an injected fake `runner` (no real `robocopy` invocation) covering: command construction (includes `/MIR`, source, target), success vs. failure mapping from the exit code, stderr being surfaced via `error_output` separately from `summary`, the mismatch-bit (`4`) setting the `warning` field when set (and leaving it `None` when not set), `*EXTRA File` lines being stripped out of `summary` (leaving only the dashed-separator-onward summary table) using realistic robocopy stdout, and `OSError`/`ValueError` from the runner being converted into a failed `CopyResult` rather than raised. `_extract_summary_table` is also tested directly for the separator-found, separator-not-found (fallback), and already-clean-input cases. `get_backend()` dispatch is covered by mocking `os.name` to assert `RobocopyBackend` is returned for `"nt"` and the stub `UnsupportedPlatformBackend` otherwise; the stub's `mirror()` is asserted to raise `NotImplementedError`.
 
 ## 15. Open Items / Future Enhancements
 

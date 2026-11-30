@@ -26,6 +26,9 @@ class TestParseCommand(unittest.TestCase):
     def test_list(self):
         self.assertEqual(parse_command("list").name, "list")
 
+    def test_copy(self):
+        self.assertEqual(parse_command("copy").name, "copy")
+
     def test_quit(self):
         self.assertEqual(parse_command("quit").name, "quit")
 

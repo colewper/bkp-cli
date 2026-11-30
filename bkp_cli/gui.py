@@ -21,7 +21,8 @@ def open_settings_window(current_settings: Settings, settings_path: str = "setti
 
     root = tk.Tk()
     root.title("bkp-cli - config set")
-    root.resizable(False, False)
+    root.resizable(True, False)
+    root.columnconfigure(0, weight=1)
 
     source_var = tk.StringVar(value=state["source"])
     target_var = tk.StringVar(value=state["target"])
@@ -41,27 +42,31 @@ def open_settings_window(current_settings: Settings, settings_path: str = "setti
     # Source row
     source_frame = ttk.Frame(root, padding=(10, 10, 10, 5))
     source_frame.grid(row=0, column=0, sticky="ew")
+    source_frame.columnconfigure(1, weight=1)
     ttk.Label(source_frame, text="Source:").grid(row=0, column=0, sticky="w")
-    ttk.Entry(source_frame, textvariable=source_var, width=50, state="readonly").grid(
-        row=0, column=1, padx=5
+    ttk.Entry(source_frame, textvariable=source_var, state="readonly").grid(
+        row=0, column=1, padx=5, sticky="ew"
     )
     ttk.Button(source_frame, text="Browse...", command=browse_source).grid(row=0, column=2)
 
     # Target row
     target_frame = ttk.Frame(root, padding=(10, 5, 10, 5))
     target_frame.grid(row=1, column=0, sticky="ew")
+    target_frame.columnconfigure(1, weight=1)
     ttk.Label(target_frame, text="Target:").grid(row=0, column=0, sticky="w")
-    ttk.Entry(target_frame, textvariable=target_var, width=50, state="readonly").grid(
-        row=0, column=1, padx=5
+    ttk.Entry(target_frame, textvariable=target_var, state="readonly").grid(
+        row=0, column=1, padx=5, sticky="ew"
     )
     ttk.Button(target_frame, text="Browse...", command=browse_target).grid(row=0, column=2)
 
     # Whitelist section
     whitelist_frame = ttk.LabelFrame(root, text="Whitelist", padding=(10, 5, 10, 5))
     whitelist_frame.grid(row=2, column=0, sticky="ew", padx=10, pady=5)
+    whitelist_frame.columnconfigure(0, weight=1)
 
     list_container = ttk.Frame(whitelist_frame)
     list_container.grid(row=0, column=0, sticky="ew")
+    list_container.columnconfigure(0, weight=1)
 
     canvas = tk.Canvas(list_container, height=120, width=430, highlightthickness=0)
     scrollbar = ttk.Scrollbar(list_container, orient="vertical", command=canvas.yview)
@@ -70,8 +75,12 @@ def open_settings_window(current_settings: Settings, settings_path: str = "setti
     rows_frame.bind(
         "<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
     )
-    canvas.create_window((0, 0), window=rows_frame, anchor="nw")
+    canvas_window = canvas.create_window((0, 0), window=rows_frame, anchor="nw")
     canvas.configure(yscrollcommand=scrollbar.set)
+    canvas.bind(
+        "<Configure>",
+        lambda e: canvas.itemconfigure(canvas_window, width=e.width),
+    )
 
     canvas.grid(row=0, column=0, sticky="ew")
     scrollbar.grid(row=0, column=1, sticky="ns")
@@ -84,15 +93,17 @@ def open_settings_window(current_settings: Settings, settings_path: str = "setti
             ttk.Label(rows_frame, text="(empty)").grid(row=0, column=0, sticky="w")
             return
 
+        rows_frame.columnconfigure(1, weight=1)
         for index, entry in enumerate(state["whitelist"]):
-            ttk.Label(rows_frame, text=entry, width=55, anchor="w").grid(
-                row=index, column=0, sticky="w"
-            )
             ttk.Button(
                 rows_frame,
-                text="Remove",
+                text="X",
+                width=2,
                 command=lambda e=entry: remove_whitelist_entry(e),
-            ).grid(row=index, column=1, padx=5)
+            ).grid(row=index, column=0, padx=5)
+            ttk.Label(rows_frame, text=entry, anchor="w").grid(
+                row=index, column=1, sticky="ew"
+            )
 
     def remove_whitelist_entry(entry: str):
         if entry in state["whitelist"]:

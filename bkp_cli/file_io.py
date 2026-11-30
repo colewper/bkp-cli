@@ -2,9 +2,12 @@
 
 import os
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 from bkp_cli.plan import Manifest, ManifestEntry, Operation, OperationType
+
+_BACKUP_MARKER_GLOB = "bkp-last-backup_*.txt"
 
 
 def build_manifest(root: str) -> Manifest:
@@ -71,3 +74,22 @@ def execute_operation(op: Operation, source_root: str, target_root: str) -> bool
     except (OSError, shutil.Error) as exc:
         print(f"error: {op.op_type.value} failed for '{op.relative_path}': {exc}")
         return False
+
+
+def write_backup_marker(target_root: str) -> None:
+    """Leave an empty, timestamped marker file in target_root recording when a
+    backup last completed successfully.
+
+    Any marker file(s) left over from previous runs are removed first so only
+    the most recent marker remains.
+    """
+    target_path = Path(target_root)
+    for old_marker in target_path.glob(_BACKUP_MARKER_GLOB):
+        try:
+            old_marker.unlink()
+        except OSError as exc:
+            print(f"warning: could not remove old marker file '{old_marker.name}': {exc}")
+
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    marker_path = target_path / f"bkp-last-backup_{timestamp}.txt"
+    marker_path.touch()
