@@ -5,7 +5,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from bkp_cli.plan import Manifest, ManifestEntry, Operation, OperationType
+from modules.plan import Manifest, ManifestEntry, Operation, OperationType
 
 _BACKUP_MARKER_GLOB = "bkp-last-backup_*.txt"
 

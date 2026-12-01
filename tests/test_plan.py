@@ -1,6 +1,6 @@
 import unittest
 
-from bkp_cli.plan import (
+from modules.plan import (
     FileComparator,
     ManifestEntry,
     Operation,

@@ -2,7 +2,7 @@ import unittest
 from dataclasses import dataclass
 from unittest import mock
 
-from bkp_cli.copy_backend import (
+from modules.copy_backend import (
     RobocopyBackend,
     UnsupportedPlatformBackend,
     _extract_summary_table,
@@ -172,12 +172,12 @@ class TestUnsupportedPlatformBackend(unittest.TestCase):
 
 class TestGetBackend(unittest.TestCase):
     def test_returns_robocopy_backend_on_windows(self):
-        with mock.patch("bkp_cli.copy_backend.os.name", "nt"):
+        with mock.patch("modules.copy_backend.os.name", "nt"):
             backend = get_backend()
         self.assertIsInstance(backend, RobocopyBackend)
 
     def test_returns_unsupported_backend_on_non_windows(self):
-        with mock.patch("bkp_cli.copy_backend.os.name", "posix"):
+        with mock.patch("modules.copy_backend.os.name", "posix"):
             backend = get_backend()
         self.assertIsInstance(backend, UnsupportedPlatformBackend)
 

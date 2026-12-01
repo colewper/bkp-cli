@@ -3,7 +3,7 @@
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from bkp_cli.settings import Settings, save_settings
+from modules.settings import Settings, save_settings
 
 
 def open_settings_window(current_settings: Settings, settings_path: str = "settings.json") -> None:

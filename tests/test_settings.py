@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bkp_cli.settings import Settings, is_target_valid, load_settings, save_settings
+from modules.settings import Settings, is_target_valid, load_settings, save_settings
 
 
 class TestLoadSettings(unittest.TestCase):

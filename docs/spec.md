@@ -4,7 +4,7 @@
 
 `bkp-cli` is a Python CLI tool that mirrors the contents of a **source** directory into a **target** directory, recursively. It is strictly one-directional: source is read-only (never written to or deleted from), and all mutations happen on target.
 
-The tool runs as an interactive loop (`py bkp-cli.py`) exposing commands: `config list`, `config set`, `config clear`, `prepare`, `list`, `commit`, `copy`, `quit`.
+The tool runs as an interactive loop (`py bkp.py -i`) exposing commands: `config list`, `config set`, `config clear`, `prepare`, `list`, `commit`, `copy`, `quit`. It also supports two single-command launch flags that run one command and exit without entering the loop — see §6.1. These still block on the same prompts/GUI the equivalent in-loop command would (§6.1), so they are not suitable for fully unattended/scheduled use.
 
 ## 2. Goals / Non-Goals
 
@@ -26,7 +26,7 @@ The tool runs as an interactive loop (`py bkp-cli.py`) exposing commands: `confi
 
 ```mermaid
 flowchart LR
-    User -->|raw string| Main[bkp-cli.py main loop]
+    User -->|raw string| Main[bkp.py main loop]
     Main -->|parse_command| CLI[CLI Module]
     CLI -->|Command| Main
     Main -->|read settings| Settings[Settings Module]
@@ -41,23 +41,23 @@ flowchart LR
     Main -->|mirror source/target| CopyBackend[Copy Backend Module]
 ```
 
-`bkp-cli.py` is the orchestrator: it owns the loop (`input(">> ")`), holds in-memory state (`settings`, `last_plan`), and wires the other modules together. The modules themselves do not call each other directly except where noted.
+`bkp.py` is the orchestrator: it owns the loop (`input(">> ")`), holds in-memory state (`settings`, `last_plan`), and wires the other modules together. The modules themselves do not call each other directly except where noted.
 
 The `copy` command (§6.8) is a separate path through the orchestrator: it calls the Copy Backend Module directly and never touches the Manifest/Plan modules — scanning, diffing, and copying are all delegated to an external platform tool in one step.
 
 ### 3.1 Modules
 
-Aside from the `bkp-cli.py` entry point, every module lives under the `bkp_cli/` package folder (see §13) and is imported by the entry point, e.g. `from bkp_cli import cli, plan, file_io, settings, gui`.
+Aside from the `bkp.py` entry point, every module lives under the `modules/` package folder (see §13).
 
 | Module | File | Responsibility | Side effects? |
 |---|---|---|---|
-| CLI Module | `bkp_cli/cli.py` | Parse a raw input string into a `Command` object | None (pure) |
-| Plan Module | `bkp_cli/plan.py` | Compare a source `Manifest` and target `Manifest`, produce a `Plan` | None (pure) |
-| File IO Module | `bkp_cli/file_io.py` | Scan a directory into a `Manifest`; execute a single `Operation` against the filesystem | Yes (all filesystem reads/writes live here) |
-| Settings Module | `bkp_cli/settings.py` | Load/save `settings.json`, validate it (including whitelist check) | Yes (file read/write) |
-| GUI | `bkp_cli/gui.py` | Tkinter window for editing settings | Yes (invokes OS folder picker, calls Settings Module on Save) |
-| Copy Backend Module | `bkp_cli/copy_backend.py` | Mirror source into target by delegating to an external, platform-specific tool (`robocopy` on Windows) | Yes (spawns a subprocess) |
-| Entry point | `bkp-cli.py` | Main loop, dispatch, orchestration, console output | Yes (print/input, calls other modules) |
+| CLI Module | `modules/cli.py` | Parse a raw input string into a `Command` object | None (pure) |
+| Plan Module | `modules/plan.py` | Compare a source `Manifest` and target `Manifest`, produce a `Plan` | None (pure) |
+| File IO Module | `modules/file_io.py` | Scan a directory into a `Manifest`; execute a single `Operation` against the filesystem | Yes (all filesystem reads/writes live here) |
+| Settings Module | `modules/settings.py` | Load/save `settings.json`, validate it (including whitelist check) | Yes (file read/write) |
+| GUI | `modules/gui.py` | Tkinter window for editing settings | Yes (invokes OS folder picker, calls Settings Module on Save) |
+| Copy Backend Module | `modules/copy_backend.py` | Mirror source into target by delegating to an external, platform-specific tool (`robocopy` on Windows) | Yes (spawns a subprocess) |
+| Entry point | `bkp.py` | Main loop, dispatch, orchestration, console output | Yes (print/input, calls other modules) |
 
 This split means `cli.py` and `plan.py` have no filesystem dependency at all and can be fully unit tested with in-memory strings/dicts. `file_io.py` is kept intentionally thin (mostly direct `pathlib`/`shutil`/`os` calls) and is not a priority for unit testing per your request.
 
@@ -72,7 +72,7 @@ class Command:
     raw_input: str            # original string, useful for error messages
 ```
 
-`parse_command(raw: str) -> Command` trims/lowercases the input, matches it against the known command strings (`config list`, `config set`, `prepare`, `commit`, `quit`), and returns `Command(name="unknown", raw_input=raw)` for anything else. Reading the input itself happens in `bkp-cli.py` via `input(">> ")`; this function only ever receives a plain `str`.
+`parse_command(raw: str) -> Command` trims/lowercases the input, matches it against the known command strings (`config list`, `config set`, `prepare`, `commit`, `quit`), and returns `Command(name="unknown", raw_input=raw)` for anything else. Reading the input itself happens in `bkp.py` via `input(">> ")`; this function only ever receives a plain `str`.
 
 ### 4.2 `Manifest` (File IO Module output)
 
@@ -157,31 +157,29 @@ Persisted as `settings.json`:
 
 ## 5. Settings Module Details
 
-- `load_settings(path="settings.json") -> Settings`: if the file doesn't exist, create it with defaults (`source=""`, `target=""`, `whitelist=[]`) and return that. If it exists but is malformed JSON or missing keys, print an error and fall back to the same empty defaults (do not crash the CLI loop). The default path is resolved relative to `bkp-cli.py` at the project root (i.e. `settings.json` stays a root-level file even though `settings.py` itself lives in `bkp_cli/`).
+- `load_settings(path="settings.json") -> Settings`: if the file doesn't exist, create it with defaults (`source=""`, `target=""`, `whitelist=[]`) and return that. If it exists but is malformed JSON or missing keys, print an error and fall back to the same empty defaults (do not crash the CLI loop). The default path is resolved relative to `bkp.py` at the project root (i.e. `settings.json` stays a root-level file even though `settings.py` itself lives in `modules/`).
 - `save_settings(settings, path="settings.json")`: writes formatted JSON, called only from the `config set` GUI's Save action.
 - `is_target_valid(settings) -> bool`: true only if `target` is non-empty, absolute, and is equal to or a descendant of at least one path in `whitelist`. Use `pathlib.Path` containment (e.g. compare via `Path.resolve()` + `os.path.commonpath`, **not** a naive `str.startswith`, since `str.startswith` would wrongly accept `D:\backups-old` as being inside whitelisted `D:\backups`).
 - Whitelist checking applies **only** to `target`, per your spec — `source` is not checked against the whitelist.
-- `bkp-cli.py` calls `is_target_valid` after every load (startup and after `config set`). If invalid, `prepare` and `commit` must refuse to run and tell the user to fix it via `config set`.
+- `bkp.py` calls `is_target_valid` after every load (startup and after `config set`). If invalid, `prepare` and `commit` must refuse to run and tell the user to fix it via `config set`.
 
 ## 6. CLI Commands
 
-### 6.1 Startup sequence
+### 6.1 Launch modes & startup sequence
 
-```
-=========================================================
-bkp-cli - available commands:
-  config list   - show current settings
-  config set    - open settings GUI
-  prepare       - compare source and target, build a plan
-  commit        - execute the most recently prepared plan
-  copy          - mirror source into target directly (robocopy)
-  quit          - exit
----------------------------------------------------------
-source: <value or "(not set)">
-target: <value or "(not set)"> [INVALID - outside whitelist]
-=========================================================
->>
-```
+`bkp.py` accepts an optional, mutually exclusive launch flag parsed via `argparse`:
+
+| Invocation | Behavior |
+|---|---|
+| `py bkp.py -i` | Enters the interactive loop (banner + commands below) — the full behavior described in this section. |
+| `py bkp.py -s` | Runs the `config set` behavior once (§6.3, opens the settings GUI) and exits — equivalent to typing `config set` at the prompt, without entering the loop. Exits `0` once the GUI closes. |
+| `py bkp.py` (no flags) | Runs the `copy` behavior once (§6.8) and exits — equivalent to typing `copy` at the prompt, without entering the loop. Exits `0` on success or user cancellation, `1` if validation fails or the backend reports failure. |
+
+`-i` and `-s` cannot be combined; passing both, or any unrecognized flag, causes `argparse` to print a usage error to stderr and exit with code `2`.
+
+The `-s` and no-flags (default `copy`) modes do **not** print the startup banner below — only the normal console output of the single command they invoke is shown, since the command list/prompt loop is never entered. They are still interactive, however: `-s` blocks on the settings GUI (§6.3/§7) and no-flags blocks on the `copy` command's `[y/N]` confirmation prompt (§6.8) exactly as it would if typed at the `>>` prompt. Neither flag is intended to enable unattended/scripted invocation (e.g. from a scheduled task with no attached stdin) — skipping confirmation would require a separate explicit flag (e.g. a future `-y`/`--yes`), which is out of scope for this change.
+
+When `-i` is passed, the interactive loop starts with a banner listing the available commands and the current source and target values.
 
 ### 6.2 `config list`
 
@@ -190,6 +188,8 @@ Prints `source`, `target` (flagging if invalid per §5), and `whitelist` (one pa
 ### 6.3 `config set`
 
 Opens the Tkinter GUI (§7), blocking the CLI loop until the window closes. On Save: settings are written to `settings.json`, then immediately reloaded from disk into memory (per your requirement), validity is re-checked, and **any existing plan is discarded** (see §6.5). On Cancel: nothing changes.
+
+This same behavior is triggered by `py bkp.py -s` (§6.1) without entering the CLI loop at all; the process exits as soon as the GUI closes. It is still interactive/blocking in the same way (the GUI must be closed by the user) — only the loop/banner is skipped.
 
 ### 6.4 `prepare`
 
@@ -226,6 +226,8 @@ An alternative to the `prepare`/`commit` pair that mirrors source into target in
 5. Report success or failure based on the tool's exit code (for `robocopy`, codes 0-7 indicate success, 8+ indicates failure).
 6. Whether the copy succeeds or fails, any currently stored plan is cleared afterward, since target's state has changed outside of the Plan Module and a stale plan could no longer be trusted — the user must run `prepare` again for a fresh plan. (The plan is **not** cleared if the user cancels at step 2, since nothing happened.)
 7. If no backend is available for the current platform (`copy_backend.get_backend()` returns a backend whose `mirror()` raises `NotImplementedError`), report the error and leave any stored plan untouched, since nothing was attempted.
+
+This same behavior is triggered by running `py bkp.py` with no flags (§6.1) without entering the CLI loop at all; the process exits `0` on success or cancellation (steps 2/5-6), or `1` if validation fails (step 1) or the backend reports failure/is unavailable (steps 5/7). It is still interactive/blocking in the same way (step 2's `[y/N]` prompt via `input()`) — only the loop/banner is skipped, so this mode will hang indefinitely if run without an attached stdin (e.g. unattended/scheduled).
 
 ## 7. `config set` GUI (Tkinter)
 
@@ -326,7 +328,7 @@ All delete operations are listed before all write operations. This guarantees th
   - `WRITE_FOLDER` → `shutil.copytree(source_path, target_path, copy_function=shutil.copy2)`.
   - `DELETE_FOLDER` → `shutil.rmtree(target_path)`.
   
-  Catches any `OSError`/`shutil.Error`, logs the reason, and returns `False` on failure rather than raising — so `bkp-cli.py`'s commit loop can implement the "abort on first failure" behavior from §6.5 without needing a try/except around every call.
+  Catches any `OSError`/`shutil.Error`, logs the reason, and returns `False` on failure rather than raising — so `bkp.py`'s commit loop can implement the "abort on first failure" behavior from §6.5 without needing a try/except around every call.
 
 ## 11. Error Handling Summary
 
@@ -356,28 +358,33 @@ Per your decision, path comparisons are always case-sensitive, on every platform
 
 ### 12.4 Source/target containment
 
-`bkp-cli.py` should refuse to `prepare`/`commit` if `target` is equal to, or a parent/child of, `source` (comparing resolved absolute paths) — mirroring into a path that overlaps source could otherwise corrupt source indirectly. This check happens alongside the whitelist validity check.
+`bkp.py` should refuse to `prepare`/`commit` if `target` is equal to, or a parent/child of, `source` (comparing resolved absolute paths) — mirroring into a path that overlaps source could otherwise corrupt source indirectly. This check happens alongside the whitelist validity check.
 
 ## 13. Project Structure
 
-Per your preference, the project root contains only `bkp-cli.py` and the runtime-generated `settings.json`; every other module lives inside the `bkp_cli/` package folder, and tests live in their own `tests/` folder:
+Per your preference, the project root contains only `bkp.py`, `README.md`, and the runtime-generated `settings.json`; every other module lives inside the `modules/` package folder, and tests live in their own `tests/` folder:
 
 ```
 bkp-cli/
-  bkp-cli.py            # entry point: main loop, dispatch, console I/O
+  bkp.py                # entry point: main loop, dispatch, console I/O
+  README.md
   settings.json          # generated at runtime, not checked in
-  bkp_cli/
+  modules/
     __init__.py
     cli.py               # parse_command()
+    colors.py            # minimal ANSI color helpers for console output
     plan.py              # generate_plan(), Operation/OperationType, FileComparator, MtimeSizeComparator
     file_io.py           # build_manifest(), execute_operation()
     settings.py          # Settings dataclass, load_settings(), save_settings(), is_target_valid()
     gui.py               # Tkinter config-set window
     copy_backend.py      # CopyBackend protocol, CopyResult, RobocopyBackend, get_backend()
   tests/
+    __init__.py
     test_cli.py
     test_plan.py
     test_copy_backend.py
+    test_file_io.py
+    test_settings.py
 ```
 
 ## 14. Testing Strategy

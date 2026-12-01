@@ -2,7 +2,7 @@
 
 A Python CLI tool that mirrors the contents of a **source** directory into a **target** directory, recursively. It is strictly one-directional: source is read-only (never written to or deleted from), and all mutations happen on target.
 
-See [spec.md](spec.md) for the full design specification.
+See [spec.md](docs/spec.md) for the full design specification.
 
 ## Requirements
 
@@ -12,20 +12,36 @@ See [spec.md](spec.md) for the full design specification.
 ## Running
 
 ```
-py bkp-cli.py
+py bkp.py -i
 ```
 
-This starts an interactive loop exposing five commands:
-
-- `config list` - show current settings
-- `config set` - open settings GUI
-- `config clear` - reset settings to defaults
-- `prepare` - compare source and target, build a plan
-- `list` - show operations in the current plan
-- `commit` - execute the most recently prepared plan
-- `quit` - exit
+Starts the interactive loop, printing a banner of the available commands.
 
 On first run, an empty `settings.json` is created in the project root. Use `config set` to choose a source directory, a target directory, and at least one whitelisted path that the target must fall under.
+
+### Single-command flags
+
+Instead of `-i`, the program can be run with a flag that triggers a single command and then exits, without entering the interactive loop:
+
+```
+py bkp.py -s
+```
+
+Opens the settings GUI (equivalent to running `config set`), then exits once the window is closed.
+
+```
+py bkp.py
+```
+
+With no flags, mirrors source into target directly (equivalent to running `copy`), then exits. The process exit code is `0` on success or user cancellation, and `1` if validation fails or the mirror operation fails.
+
+Both of these still require interaction: `-s` blocks on the settings GUI window, and the no-flags `copy` path blocks on a `[y/N]` confirmation prompt via `input()`. Neither is suitable for unattended use (e.g. a scheduled task) without an attached terminal/stdin — they only skip the command-list banner and the `>>` prompt loop, not user confirmation.
+
+`-i` and `-s` are mutually exclusive; passing both, or any unrecognized flag, prints a usage error and exits with code `2`.
+
+## Project structure
+
+See [spec.md §13](docs/spec.md#13-project-structure) for the full project/module layout.
 
 ## Running the tests
 
@@ -47,24 +63,4 @@ To run a single test module:
 
 ```
 py -m unittest tests.test_plan
-```
-
-## Project structure
-
-```
-bkp-cli/
-  bkp-cli.py            # entry point: main loop, dispatch, console I/O
-  settings.json          # generated at runtime, not checked in
-  bkp_cli/
-    __init__.py
-    cli.py               # parse_command()
-    plan.py              # generate_plan(), Operation/OperationType, FileComparator, MtimeSizeComparator
-    file_io.py           # build_manifest(), execute_operation()
-    settings.py          # Settings dataclass, load_settings(), save_settings(), is_target_valid()
-    gui.py               # Tkinter config-set window
-  tests/
-    test_cli.py
-    test_plan.py
-    test_settings.py
-    test_file_io.py
 ```

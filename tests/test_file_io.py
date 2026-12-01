@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bkp_cli.file_io import build_manifest, execute_operation
-from bkp_cli.plan import Operation, OperationType
+from modules.file_io import build_manifest, execute_operation
+from modules.plan import Operation, OperationType
 
 
 class TestBuildManifest(unittest.TestCase):

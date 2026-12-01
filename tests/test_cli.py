@@ -1,6 +1,6 @@
 import unittest
 
-from bkp_cli.cli import parse_command
+from modules.cli import parse_command
 
 
 class TestParseCommand(unittest.TestCase):
